@@ -1,9 +1,9 @@
 
  // ==UserScript==
- // @name         SoundHub - WooCommerce Quick Sale Price
+ // @name         SoundHub - WooCommerce Quick Price Editor
  // @namespace    soundhub-tools
- // @version      1.1.0
- // @description  Chi sua gia khuyen mai, giu nguyen gia thuong
+ // @version      1.2.0
+ // @description  Chinh gia thuong va gia khuyen mai ngay tai danh sach san pham
  // @match        https://soundhub.vn/wp-admin/edit.php*
  // @grant        none
  // @run-at       document-idle
@@ -16,153 +16,224 @@
    if (params.get('post_type') !== 'product') return;
 
    let busy = false;
-   const format = new Intl.NumberFormat('vi-VN');
+   const formatter = new Intl.NumberFormat('vi-VN');
 
-   const css = `
-     .sh-sale-open {
+   const style = document.createElement('style');
+   style.textContent = `
+     .sh-price-button {
        display: block;
-       margin-top: 5px !important;
+       margin-top: 6px !important;
        padding: 3px 9px !important;
-       font-size: 11px !important;
+       min-height: 26px !important;
+       border: 1px solid #b4cfdf !important;
+       border-radius: 6px !important;
+       background: #eff8ff !important;
        color: #2271b1 !important;
-       border: 1px solid #b7d5e9 !important;
-       border-radius: 5px !important;
-       background: #f5fbff !important;
+       font-size: 11px !important;
+       font-weight: 600 !important;
        cursor: pointer;
      }
-     .sh-sale-overlay {
+
+     .sh-price-button:hover {
+       background: #dcefff !important;
+     }
+
+     .sh-price-overlay {
        position: fixed;
        inset: 0;
        z-index: 999998;
        display: grid;
        place-items: center;
-       padding: 16px;
-       background: #0a1729a8;
+       padding: 15px;
+       background: #081829a8;
      }
-     .sh-sale-dialog {
-       width: min(440px, 100%);
-       padding: 24px;
+
+     .sh-price-box {
+       width: min(460px, 100%);
+       padding: 25px;
        border-radius: 14px;
-       background: white;
+       background: #fff;
        color: #1d2327;
-       box-shadow: 0 20px 70px #0005;
+       box-shadow: 0 25px 80px #0005;
        box-sizing: border-box;
      }
-     .sh-sale-dialog * { box-sizing: border-box; }
-     .sh-sale-dialog h3 {
-       margin: 0 0 8px;
-       font-size: 19px;
+
+     .sh-price-box * {
+       box-sizing: border-box;
      }
-     .sh-sale-dialog p {
+
+     .sh-price-box h3 {
+       margin: 0 0 6px;
+       font-size: 20px;
+       line-height: 1.4;
+     }
+
+     .sh-price-desc {
+       margin: 0 0 18px;
        font-size: 12px;
-       color: #646970;
        line-height: 1.6;
+       color: #646970;
      }
-     .sh-sale-dialog label {
+
+     .sh-price-box label {
        display: block;
-       margin: 17px 0 7px;
-       font-size: 12px;
+       margin: 16px 0 7px;
+       font-size: 13px;
        font-weight: 700;
      }
-     .sh-sale-dialog input {
+
+     .sh-price-box input {
        width: 100%;
        max-width: none;
-       padding: 10px 12px;
-       min-height: 43px;
+       min-height: 44px;
+       padding: 9px 12px;
        border: 1px solid #8c8f94;
        border-radius: 7px;
        font-size: 16px;
+       color: #1d2327;
+       background: #fff;
      }
-     .sh-sale-dialog input:disabled {
-       background: #f0f2f4;
+
+     .sh-price-box input:focus {
+       border-color: #2271b1;
+       box-shadow: 0 0 0 2px #2271b122;
+       outline: none;
+     }
+
+     .sh-price-hint {
+       margin-top: 12px;
+       font-size: 12px;
+       line-height: 1.6;
        color: #646970;
      }
-     .sh-sale-error {
-       color: #b32d2e !important;
+
+     .sh-price-error {
+       margin-top: 12px;
+       font-size: 12px;
        font-weight: 600;
+       color: #b32d2e;
      }
-     .sh-sale-actions {
+
+     .sh-price-actions {
        display: flex;
        justify-content: flex-end;
        gap: 9px;
        margin-top: 22px;
      }
-     .sh-sale-actions button {
-       padding: 9px 16px;
-       border-radius: 6px;
+
+     .sh-price-actions button {
+       padding: 9px 17px;
        border: 1px solid #8c8f94;
-       background: white;
+       border-radius: 7px;
+       background: #fff;
        cursor: pointer;
      }
-     .sh-sale-actions .sh-save {
+
+     .sh-price-actions .sh-price-save {
        background: #2271b1;
        border-color: #2271b1;
-       color: white;
+       color: #fff;
        font-weight: 700;
      }
-     .sh-sale-actions button:disabled {
-       opacity: .55;
+
+     .sh-price-actions button:disabled {
+       opacity: .5;
        cursor: wait;
      }
-     .sh-sale-hidden-editor {
+
+     tr.sh-price-hide-editor {
        position: absolute !important;
        left: -100000px !important;
        width: 1px !important;
        height: 1px !important;
        overflow: hidden !important;
      }
-     .sh-sale-toast {
+
+     .sh-price-toast {
        position: fixed;
        right: 20px;
        bottom: 20px;
        z-index: 999999;
-       padding: 12px 18px;
+       max-width: 360px;
+       padding: 13px 17px;
        border-radius: 8px;
-       background: #0b713c;
-       color: white;
-       box-shadow: 0 8px 28px #0004;
+       background: #08713a;
+       color: #fff;
+       box-shadow: 0 10px 30px #0003;
+       font-size: 13px;
      }
    `;
 
-   const style = document.createElement('style');
-   style.textContent = css;
    document.head.appendChild(style);
 
-   function numeric(raw, allowEmpty = false) {
-     const text = String(raw ?? '').trim();
+   function parsePrice(value) {
+     const text = String(value ?? '').trim();
 
-     if (allowEmpty && text === '') return '';
+     // Gia rong la mot gia tri hop le de giu nguyen
+     // tinh trang goc cua WooCommerce.
+     if (text === '') return '';
 
+     // Ho tro 20500000 va 20.500.000
      const cleaned = text.replace(/[.,\s]/g, '');
 
      if (!/^\d+$/.test(cleaned)) {
        throw new Error(
-         'Giá phải là số, ví dụ 19500000 hoặc 19.500.000.'
+         'Giá không hợp lệ. Ví dụ: 20500000 hoặc 20.500.000.'
        );
      }
 
-     const value = Number(cleaned);
+     const number = Number(cleaned);
 
-     if (!Number.isSafeInteger(value) || value < 0) {
-       throw new Error('Giá không hợp lệ.');
+     if (!Number.isSafeInteger(number) || number < 0) {
+       throw new Error('Giá phải là số nguyên VND hợp lệ.');
      }
 
-     return String(value);
+     return String(number);
    }
 
-   function displayPrice(raw) {
-     return raw === '' ? '' : format.format(Number(raw));
+   function showPrice(value) {
+     return value === ''
+       ? ''
+       : formatter.format(Number(value));
    }
 
-   function notify(message) {
-     document.querySelector('.sh-sale-toast')?.remove();
+   function toast(message) {
+     document.querySelector('.sh-price-toast')?.remove();
 
-     const el = document.createElement('div');
-     el.className = 'sh-sale-toast';
-     el.textContent = message;
-     document.body.appendChild(el);
+     const node = document.createElement('div');
+     node.className = 'sh-price-toast';
+     node.textContent = message;
+     document.body.appendChild(node);
 
-     setTimeout(() => el.remove(), 3500);
+     setTimeout(() => node.remove(), 4000);
+   }
+
+   function getProductData(id) {
+     // Lay du lieu gia goc WooCommerce nhung san
+     // trong danh sach san pham.
+     const data = document.getElementById(
+       'woocommerce_inline_' + id
+     );
+
+     if (!data) {
+       throw new Error(
+         'Không tìm thấy dữ liệu WooCommerce của sản phẩm.'
+       );
+     }
+
+     const regularNode = data.querySelector('.regular_price');
+     const saleNode = data.querySelector('.sale_price');
+
+     if (!regularNode || !saleNode) {
+       throw new Error(
+         'WooCommerce chưa cung cấp đủ hai trường giá.'
+       );
+     }
+
+     return {
+       regular: parsePrice(regularNode.textContent),
+       sale: parsePrice(saleNode.textContent)
+     };
    }
 
    function waitForSave(id, oldRow) {
@@ -170,35 +241,40 @@
        const list = document.querySelector('#the-list');
 
        if (!list) {
-         reject(new Error('Không tìm thấy danh sách sản phẩm.'));
+         reject(new Error('Không tìm thấy bảng sản phẩm.'));
          return;
        }
 
        let finished = false;
+
        const observer = new MutationObserver(check);
 
-       const timeout = setTimeout(() => {
+       const timer = setTimeout(() => {
          finish(new Error(
-           'Chưa xác nhận được lưu giá. ' +
+           'Chưa xác nhận được thao tác lưu. ' +
            'Hãy tải lại trang để kiểm tra.'
          ));
        }, 20000);
 
-       function finish(error, row) {
+       function finish(error, result) {
          if (finished) return;
 
          finished = true;
-         clearTimeout(timeout);
+         clearTimeout(timer);
          observer.disconnect();
 
          if (error) reject(error);
-         else resolve(row);
+         else resolve(result);
        }
 
        function check() {
          const current = document.getElementById('post-' + id);
 
-         if (current && current !== oldRow && current.isConnected) {
+         if (
+           current &&
+           current !== oldRow &&
+           current.isConnected
+         ) {
            finish(null, current);
          }
        }
@@ -212,144 +288,155 @@
      });
    }
 
-   function editSale(id, trigger) {
+   function openEditor(id, button) {
      if (busy) return;
 
      const row = document.getElementById('post-' + id);
-     const quickEditLink = row?.querySelector('.editinline');
-     const wcData = document.getElementById(
-       'woocommerce_inline_' + id
-     );
+     const quickEdit = row?.querySelector('.editinline');
 
-     if (!row || !quickEditLink || !wcData) {
+     if (!row || !quickEdit) {
+       alert('Không tìm thấy Quick Edit của sản phẩm.');
+       return;
+     }
+
+     // Khong sua gia cho san pham bien the.
+     if (
+       /\b(product-type-variable|product-type-grouped|product-type-external)\b/
+         .test(row.className)
+     ) {
        alert(
-         'Không đọc được dữ liệu WooCommerce. ' +
-         'Chưa thay đổi giá.'
+         'Công cụ hiện chỉ hỗ trợ Simple Product. ' +
+         'Sản phẩm biến thể phải sửa theo từng Variation.'
        );
        return;
      }
 
-     const type = wcData.querySelector('.product_type')
-       ?.textContent.trim();
-
-     if (type !== 'simple') {
-       alert('Chỉ hỗ trợ sản phẩm Simple Product.');
-       return;
-     }
-
-     let oldRegular, oldSale;
+     let original;
 
      try {
-       const regularNode = wcData.querySelector('.regular_price');
-       const saleNode = wcData.querySelector('.sale_price');
-
-       if (!regularNode || !saleNode) {
-         throw new Error('Không tìm thấy dữ liệu giá gốc.');
-       }
-
-       oldRegular = numeric(regularNode.textContent);
-       oldSale = numeric(saleNode.textContent, true);
-
-       if (Number(oldRegular) <= 0) {
-         throw new Error('Giá thường chưa hợp lệ.');
-       }
+       original = getProductData(id);
      } catch (err) {
-       alert(err.message + ' Chưa thay đổi giá.');
+       alert(err.message);
        return;
      }
 
      busy = true;
-     trigger.disabled = true;
+     button.disabled = true;
 
      let editor;
+     let overlay;
 
      try {
-       // QUAN TRONG:
-       // Click Quick Edit that thay vi goi inlineEditPost.edit().
-       // WooCommerce se tu nap gia va cac truong hien tai.
-       quickEditLink.click();
+       // Kich hoat Quick Edit goc, de WooCommerce
+       // thuc hien cac thao tac khoi tao can thiet.
+       quickEdit.click();
 
        editor = document.getElementById('edit-' + id);
 
-       const regularField = editor?.querySelector(
+       if (!editor) {
+         throw new Error('Không mở được Quick Edit.');
+       }
+
+       const nativeRegular = editor.querySelector(
          'input[name="_regular_price"]'
        );
 
-       const saleField = editor?.querySelector(
+       const nativeSale = editor.querySelector(
          'input[name="_sale_price"]'
        );
 
-       if (!editor || !regularField || !saleField) {
-         throw new Error('Không mở được Quick Edit WooCommerce.');
-       }
+       const nativeSave = editor.querySelector(
+         'button.save, .inline-edit-save .save'
+       );
 
-       // Khong luu neu WooCommerce khong tu dien dung gia.
-       // Trach ghi de gia thuong va cac du lieu khac.
-       if (
-         numeric(regularField.value) !== oldRegular ||
-         numeric(saleField.value, true) !== oldSale
-       ) {
+       if (!nativeRegular || !nativeSale || !nativeSave) {
          throw new Error(
-           'WooCommerce chưa tải đúng giá hiện tại. ' +
-           'Hãy kiểm tra Quick Edit hoặc tải lại trang.'
+           'Không tìm thấy trường giá hoặc nút lưu WooCommerce.'
          );
        }
 
-       editor.classList.add('sh-sale-hidden-editor');
+       // Kiểm tra WooCommerce da nap gia dung chua.
+       // Neu chua, ngung thay vi luu nham cac truong.
+       const loadedRegular = parsePrice(nativeRegular.value);
+       const loadedSale = parsePrice(nativeSale.value);
 
-       const overlay = document.createElement('div');
-       overlay.className = 'sh-sale-overlay';
+       if (
+         loadedRegular !== original.regular ||
+         loadedSale !== original.sale
+       ) {
+         throw new Error(
+           'Giá trong Quick Edit chưa khớp dữ liệu sản phẩm. ' +
+           'Chưa thay đổi gì. Hãy kiểm tra Quick Edit thủ công.'
+         );
+       }
+
+       editor.classList.add('sh-price-hide-editor');
+
+       overlay = document.createElement('div');
+       overlay.className = 'sh-price-overlay';
 
        overlay.innerHTML = `
-         <div class="sh-sale-dialog" role="dialog"
-              aria-modal="true" aria-label="Sửa giá khuyến mãi">
+         <div class="sh-price-box"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Sửa giá sản phẩm">
 
-           <h3>Chỉnh giá khuyến mãi</h3>
+           <h3>Sửa giá sản phẩm #${id}</h3>
 
-           <p>
-             Sản phẩm #${id}<br>
-             Chỉ thay đổi giá khuyến mãi.
-             Giá thường được giữ nguyên.
+           <p class="sh-price-desc">
+             Hai giá được tự động lấy từ WooCommerce.
+             Chỉ cần thay đổi ô bạn muốn sửa.
            </p>
 
-           <label for="sh-regular">Giá thường hiện tại</label>
-           <input id="sh-regular" disabled>
+           <label for="sh-regular">Giá thường (VNĐ)</label>
+           <input
+             id="sh-regular"
+             type="text"
+             inputmode="numeric"
+             autocomplete="off"
+             placeholder="Chưa thiết lập">
 
-           <label for="sh-discount">Giá khuyến mãi</label>
-           <input id="sh-discount"
-                  type="text"
-                  inputmode="numeric"
-                  autocomplete="off"
-                  placeholder="Nhập giá khuyến mãi mới">
+           <label for="sh-sale">Giá khuyến mãi (VNĐ)</label>
+           <input
+             id="sh-sale"
+             type="text"
+             inputmode="numeric"
+             autocomplete="off"
+             placeholder="Chưa thiết lập">
 
-           <p>
-             Nhập 19500000 hoặc 19.500.000.
-             Để xóa giá khuyến mãi, dùng nút
-             Xóa giá khuyến mãi bên dưới.
-           </p>
+           <div class="sh-price-hint">
+             Nhập 20500000 hoặc 20.500.000.
+             Ô nào không sửa sẽ giữ nguyên.
+             Không cần nhập lại giá thường khi chỉ đổi giá KM.
+           </div>
 
-           <p class="sh-sale-error" role="alert"></p>
+           <div class="sh-price-error" role="alert"></div>
 
-           <div class="sh-sale-actions">
-             <button type="button" class="sh-cancel">Hủy</button>
-             <button type="button" class="sh-clear">Xóa giá KM</button>
-             <button type="button" class="sh-save">Lưu giá</button>
+           <div class="sh-price-actions">
+             <button type="button" class="sh-price-cancel">
+               Hủy
+             </button>
+
+             <button type="button" class="sh-price-save">
+               Lưu giá
+             </button>
            </div>
          </div>
        `;
 
        document.body.appendChild(overlay);
 
-       const regularDisplay = overlay.querySelector('#sh-regular');
-       const saleInput = overlay.querySelector('#sh-discount');
-       const error = overlay.querySelector('.sh-sale-error');
-       const saveBtn = overlay.querySelector('.sh-save');
-       const clearBtn = overlay.querySelector('.sh-clear');
-       const cancelBtn = overlay.querySelector('.sh-cancel');
+       const regularInput = overlay.querySelector('#sh-regular');
+       const saleInput = overlay.querySelector('#sh-sale');
+       const errorNode = overlay.querySelector('.sh-price-error');
+       const saveButton = overlay.querySelector('.sh-price-save');
+       const cancelButton = overlay.querySelector('.sh-price-cancel');
 
-       regularDisplay.value = displayPrice(oldRegular);
-       saleInput.value = displayPrice(oldSale);
+       regularInput.value = showPrice(original.regular);
+       saleInput.value = showPrice(original.sale);
 
+       // SoundHub thuong sua gia khuyen mai,
+       // nen uu tien focus vao o nay.
        saleInput.focus();
        saleInput.select();
 
@@ -357,18 +444,23 @@
 
        function cleanup(revert = true) {
          document.removeEventListener('keydown', onKey);
-         overlay.remove();
 
-         if (editor.isConnected) {
-           editor.classList.remove('sh-sale-hidden-editor');
+         overlay?.remove();
+
+         if (editor?.isConnected) {
+           editor.classList.remove('sh-price-hide-editor');
          }
 
-         if (revert && window.inlineEditPost?.revert) {
-           window.inlineEditPost.revert();
+         if (revert) {
+           try {
+             window.inlineEditPost?.revert();
+           } catch (err) {
+             console.warn('[SoundHub Price]', err);
+           }
          }
 
          busy = false;
-         trigger.disabled = false;
+         button.disabled = false;
        }
 
        function cancel() {
@@ -379,7 +471,7 @@
          if (event.key === 'Escape') cancel();
        }
 
-       cancelBtn.addEventListener('click', cancel);
+       cancelButton.addEventListener('click', cancel);
 
        overlay.addEventListener('mousedown', event => {
          if (event.target === overlay) cancel();
@@ -387,111 +479,127 @@
 
        document.addEventListener('keydown', onKey);
 
-       async function saveSale(clear = false) {
+       async function savePrice() {
          if (saving) return;
 
          try {
-           const newSale = clear
-             ? ''
-             : numeric(saleInput.value);
+           // Neu nguoi dung khong sua o nao, su dung gia goc.
+           const newRegular = parsePrice(regularInput.value);
+           const newSale = parsePrice(saleInput.value);
 
+           // Gia thuong trong WooCommerce co the de trong.
+           // Khong ep nguoi dung nhap lai.
            if (
+             newRegular !== '' &&
              newSale !== '' &&
-             Number(newSale) >= Number(oldRegular)
+             Number(newSale) >= Number(newRegular)
            ) {
              throw new Error(
                'Giá khuyến mãi phải nhỏ hơn giá thường.'
              );
            }
 
-           if (newSale === oldSale) {
+           if (
+             newRegular === original.regular &&
+             newSale === original.sale
+           ) {
              cleanup();
              return;
            }
 
-           // Kiem tra gia thuong lan nua truoc khi luu.
-           if (numeric(regularField.value) !== oldRegular) {
+           // Kiem tra lai truong gia truoc khi luu.
+           if (
+             parsePrice(nativeRegular.value) !== original.regular ||
+             parsePrice(nativeSale.value) !== original.sale
+           ) {
              throw new Error(
-               'Giá thường đã bị thay đổi ngoài ý muốn. ' +
-               'Đã hủy thao tác.'
+               'Dữ liệu giá đã thay đổi ngoài ý muốn. ' +
+               'Hãy tải lại trang trước khi sửa.'
              );
            }
 
-           const nativeSave = editor.querySelector(
-             'button.save, .inline-edit-save .save'
-           );
-
-           if (!nativeSave) {
-             throw new Error('Không tìm thấy nút Lưu WordPress.');
-           }
-
-           error.textContent = '';
+           errorNode.textContent = '';
            saving = true;
+           saveButton.disabled = true;
+           cancelButton.disabled = true;
 
-           for (const btn of [saveBtn, clearBtn, cancelBtn]) {
-             btn.disabled = true;
+           // Chi thay doi cac gia tri can thiet.
+           if (newRegular !== original.regular) {
+             nativeRegular.value = newRegular;
+             nativeRegular.dispatchEvent(
+               new Event('change', { bubbles: true })
+             );
            }
 
-           // Chi gan gia khuyen mai.
-           saleField.value = newSale;
-
-           saleField.dispatchEvent(
-             new Event('change', { bubbles: true })
-           );
+           if (newSale !== original.sale) {
+             nativeSale.value = newSale;
+             nativeSale.dispatchEvent(
+               new Event('change', { bubbles: true })
+             );
+           }
 
            const wait = waitForSave(id, row);
 
            nativeSave.click();
            await wait;
 
-           cleanup(false);
+           // Doi chieu gia moi tu inline data sau khi WP cap nhat.
+           const saved = getProductData(id);
 
-           notify(
-             'Đã gửi lưu giá khuyến mãi. ' +
-             'Hãy kiểm tra giá mới trên danh sách.'
-           );
+           if (
+             saved.regular !== newRegular ||
+             saved.sale !== newSale
+           ) {
+             throw new Error(
+               'WordPress đã phản hồi nhưng giá lưu chưa khớp. ' +
+               'Hãy tải lại trang để kiểm tra.'
+             );
+           }
+
+           cleanup(false);
+           toast('Đã cập nhật giá sản phẩm thành công!');
 
          } catch (err) {
-           console.error('[SoundHub Sale Price]', err);
+           console.error('[SoundHub Price Editor]', err);
 
+           // Neu editor da bi thay the boi WordPress,
+           // khong thu luu lai tren form cu.
            if (!editor.isConnected) {
              cleanup(false);
              alert(
-               'Chưa xác nhận được kết quả lưu. ' +
-               'Hãy tải lại trang để kiểm tra giá.'
+               err.message ||
+               'Chưa xác nhận được giá đã lưu. Hãy tải lại trang.'
              );
              return;
            }
 
-           error.textContent = err.message;
-           saving = false;
+           errorNode.textContent =
+             err.message || 'Không thể lưu giá.';
 
-           for (const btn of [saveBtn, clearBtn, cancelBtn]) {
-             btn.disabled = false;
-           }
+           saving = false;
+           saveButton.disabled = false;
+           cancelButton.disabled = false;
          }
        }
 
-       saveBtn.addEventListener('click', () => saveSale(false));
+       saveButton.addEventListener('click', savePrice);
 
-       clearBtn.addEventListener('click', () => {
-         if (confirm('Xóa giá khuyến mãi của sản phẩm này?')) {
-           saveSale(true);
-         }
-       });
-
-       saleInput.addEventListener('keydown', event => {
-         if (event.key === 'Enter') {
-           event.preventDefault();
-           saveSale(false);
-         }
-       });
+       for (const field of [regularInput, saleInput]) {
+         field.addEventListener('keydown', event => {
+           if (event.key === 'Enter') {
+             event.preventDefault();
+             savePrice();
+           }
+         });
+       }
 
      } catch (err) {
-       console.error('[SoundHub Sale Price]', err);
+       console.error('[SoundHub Price Editor]', err);
+
+       overlay?.remove();
 
        if (editor?.isConnected) {
-         editor.classList.remove('sh-sale-hidden-editor');
+         editor.classList.remove('sh-price-hide-editor');
        }
 
        try {
@@ -499,9 +607,9 @@
        } catch {}
 
        busy = false;
-       trigger.disabled = false;
+       button.disabled = false;
 
-       alert(err.message || 'Không thể mở bảng chỉnh giá.');
+       alert(err.message || 'Không thể mở bảng sửa giá.');
      }
    }
 
@@ -511,20 +619,25 @@
 
      list.querySelectorAll('tr[id^="post-"]').forEach(row => {
        const id = row.id.match(/^post-(\d+)$/)?.[1];
-       const cell = row.querySelector('td.column-price');
+       const priceCell = row.querySelector('td.column-price');
 
-       if (!id || !cell || cell.querySelector('.sh-sale-open')) {
-         return;
-       }
+       if (
+         !id ||
+         !priceCell ||
+         priceCell.querySelector('.sh-price-button')
+       ) return;
 
        const button = document.createElement('button');
+
        button.type = 'button';
-       button.className = 'sh-sale-open';
-       button.textContent = '✎ Sửa giá KM';
+       button.className = 'sh-price-button';
+       button.textContent = '✎ Sửa giá';
 
-       button.addEventListener('click', () => editSale(id, button));
+       button.addEventListener('click', () => {
+         openEditor(id, button);
+       });
 
-       cell.appendChild(button);
+       priceCell.appendChild(button);
      });
    }
 
@@ -537,6 +650,7 @@
 
      new MutationObserver(() => {
        if (scheduled) return;
+
        scheduled = true;
 
        requestAnimationFrame(() => {
@@ -549,5 +663,7 @@
      });
    }
 
-   console.log('[SoundHub] Quick Sale Price Editor v1.1 ready');
+   console.log(
+     '[SoundHub] WooCommerce Quick Price Editor v1.2 ready'
+   );
  })();
