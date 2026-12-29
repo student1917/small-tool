@@ -559,16 +559,7 @@
      return `Tạo đúng 01 ảnh infographic laptop SoundHub theo mẫu thiết kế đã thống nhất trong cuộc trò chuyện này.
 
 YÊU CẦU:
-- Kích thước hình vuông 1254 × 1254 px.
-- Nền trắng, phong cách cao cấp, hiện đại.
-- Chừa trống hoàn toàn vùng góc trên bên trái để ghép logo SoundHub sau.
-- Header một hàng: vùng trắng góc trái, đường phân cách dọc, logo hãng lớn, đường phân cách dọc, tên máy và năm.
-- Sử dụng đúng ảnh laptop thực tế đã đính kèm.
-- Laptop kích thước lớn ở bên trái, cột thông số bên phải.
-- Không tự thêm logo SoundHub vào ảnh.
-- Không thêm giá bán hoặc chính sách bảo hành.
-- Không tự suy đoán thông số chưa được cung cấp.
-- Chỉ tạo một ảnh cho đúng một sản phẩm này.
+
 
 THÔNG TIN LAPTOP:
 ${item.specs}`;
