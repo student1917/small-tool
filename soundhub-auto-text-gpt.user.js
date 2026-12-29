@@ -1,103 +1,87 @@
 
- // ==UserScript==
-// @name         SoundHub - Auto TEXT-GPT
+// ==UserScript==
+// @name         SoundHub Auto TEXT-GPT
 // @namespace    https://soundhub.vn/
-// @version      1.0.0
+// @version      1.1.0
 // @description  Auto send Excel column A to ChatGPT
 // @match        https://chatgpt.com/*
-// @require      https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js
+// @match        https://chat.openai.com/*
+// @require      https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
 
-(function () {
-    'use strict';
+(() => {
+    "use strict";
 
-    const PANEL_ID = 'sh-auto-text-gpt';
+    if (window.__soundhubAutoText) return;
+    window.__soundhubAutoText = true;
 
-    const CONFIG = {
-        pollInterval: 500,
-        responseTimeout: 600000,
-        startTimeout: 60000,
-        stableTime: 3000,
-        nextDelay: 1500
-    };
+    const $ = (s, root = document) =>
+        root.querySelector(s);
+
+    const wait = ms =>
+        new Promise(r => setTimeout(r, ms));
 
     const state = {
-        rows: [],
+        book: null,
+        items: [],
+        index: 0,
         running: false,
         paused: false,
         stopped: false,
-        currentRow: 0,
+        thread: "",
         completed: 0,
-        total: 0,
-        thread: null,
-        fileName: '',
-        workbook: null
+        total: 0
     };
 
-    const sleep = ms =>
-        new Promise(resolve => setTimeout(resolve, ms));
-
-    const $ = id => document.getElementById(id);
+    const CONFIG = {
+        pollInterval: 500,
+        editorTimeout: 15000,
+        startTimeout: 120000,
+        responseTimeout: 900000,
+        stableTime: 5000,
+        nextDelay: 2000
+    };
 
     // ========================================
-    // CHATGPT SELECTORS
+    // CHATGPT EDITOR
+    // Based on SoundHub Auto Image
     // ========================================
 
-    function getComposer() {
-        const selectors = [
-            '#prompt-textarea',
-            '[data-testid="prompt-textarea"]',
-            'div.ProseMirror[contenteditable="true"]',
-            'div.tiptap[contenteditable="true"]',
-            'div[contenteditable="true"][role="textbox"]',
-            'form div[contenteditable="true"]',
-            'main div[contenteditable="true"]',
-            'textarea[name="prompt"]',
-            'textarea[placeholder]'
-        ];
-    
-        for (const selector of selectors) {
-            const elements = document.querySelectorAll(selector);
-    
-            for (const el of elements) {
-                if (el.closest('#sh-auto-text-gpt')) continue;
-                if (el.getClientRects().length === 0) continue;
-                if (el.disabled || el.readOnly) continue;
-    
-                return el;
-            }
-        }
-    
-        return null;
-    }
-
-    function getSendButton() {
-        return document.querySelector(
-            'button[data-testid="send-button"]'
-        ) || document.querySelector(
-            'button[aria-label="Send prompt"]'
-        ) || document.querySelector(
-            'button[aria-label="Gửi lời nhắc"]'
+    function findEditor() {
+        return (
+            $("#prompt-textarea[contenteditable='true']") ||
+            $(".ProseMirror[contenteditable='true']") ||
+            $("[contenteditable='true'][data-placeholder]") ||
+            $("#prompt-textarea")
         );
     }
 
-    function getStopButton() {
-        return document.querySelector(
-            'button[data-testid="stop-button"]'
-        ) || document.querySelector(
-            'button[aria-label="Stop generating"]'
-        ) || document.querySelector(
-            'button[aria-label="Dừng tạo"]'
+    function findSendButton() {
+        return (
+            $("[data-testid='send-button']") ||
+            $("button[aria-label='Send prompt']") ||
+            $("button[aria-label='Gửi tin nhắn']") ||
+            $("button[aria-label='Gửi lời nhắc']")
+        );
+    }
+
+    function findStopButton() {
+        return (
+            $("[data-testid='stop-button']") ||
+            $("button[aria-label='Stop generating']") ||
+            $("button[aria-label='Stop streaming']") ||
+            $("button[aria-label='Dừng tạo']") ||
+            $("button[aria-label='Dừng phản hồi']")
         );
     }
 
     function isGenerating() {
-        return Boolean(getStopButton());
+        return Boolean(findStopButton());
     }
 
-    function getAssistantMessages() {
+    function assistantMessages() {
         return Array.from(
             document.querySelectorAll(
                 '[data-message-author-role="assistant"]'
@@ -105,7 +89,7 @@
         );
     }
 
-    function getUserMessages() {
+    function userMessages() {
         return Array.from(
             document.querySelectorAll(
                 '[data-message-author-role="user"]'
@@ -113,353 +97,128 @@
         );
     }
 
-    function getLastAssistant() {
-        const messages = getAssistantMessages();
-
-        return messages.length
-            ? messages[messages.length - 1]
-            : null;
+    function messageKey(el) {
+        return el?.getAttribute("data-message-id") ||
+            el?.closest("[data-message-id]")
+                ?.getAttribute("data-message-id") ||
+            el;
     }
 
-    function getThread() {
-        return location.pathname;
-    }
-
-    function getComposerText() {
-        const el = getComposer();
-
-        if (!el) return '';
-
-        return (
-            el.value ??
-            el.innerText ??
-            el.textContent ??
-            ''
-        ).trim();
-    }
-
-    // ========================================
-    // STATUS & LOG
-    // ========================================
-
-    function setStatus(text) {
-        $('sh-text-status').textContent = text;
-    }
-
-    function log(text) {
-        const box = $('sh-text-log');
-
-        const time = new Date().toLocaleTimeString(
-            'vi-VN'
-        );
-
-        const line = document.createElement('div');
-
-        line.textContent = `[${time}] ${text}`;
-
-        box.appendChild(line);
-        box.scrollTop = box.scrollHeight;
-    }
-
-    function updateProgress() {
-        const percent = state.total
-            ? Math.round(
-                state.completed / state.total * 100
-            )
-            : 0;
-
-        $('sh-text-progress').style.width =
-            percent + '%';
-
-        $('sh-text-counter').textContent =
-            `${state.completed}/${state.total} - ${percent}%`;
-
-        $('sh-text-current').textContent =
-            state.currentRow
-                ? `Excel Row: ${state.currentRow}`
-                : 'Excel Row: --';
-    }
-
-    function updateButtons() {
-        $('sh-text-start').disabled = state.running;
-
-        $('sh-text-pause').disabled =
-            !state.running || state.paused;
-
-        $('sh-text-resume').disabled =
-            !state.running || !state.paused;
-
-        $('sh-text-stop').disabled = !state.running;
-
-        $('sh-text-file').disabled = state.running;
-
-        $('sh-text-row').disabled = state.running;
-
-        $('sh-text-sheet').disabled = state.running;
-    }
-
-    // ========================================
-    // EXCEL READER
-    // ONLY COLUMN A
-    // ========================================
-
-    function readSheet() {
-        if (!state.workbook) return;
-
-        const sheetName = $('sh-text-sheet').value;
-
-        const sheet =
-            state.workbook.Sheets[sheetName];
-
-        state.rows = [];
-
-        if (!sheet || !sheet['!ref']) {
-            setStatus('Sheet không có dữ liệu.');
-            return;
-        }
-
-        const range = XLSX.utils.decode_range(
-            sheet['!ref']
-        );
-
-        for (let r = range.s.r; r <= range.e.r; r++) {
-
-            const address = XLSX.utils.encode_cell({
-                r: r,
-                c: 0
-            });
-
-            const cell = sheet[address];
-
-            if (!cell) continue;
-
-            const text = String(
-                cell.v ?? ''
-            );
-
-            if (!text.trim()) continue;
-
-            state.rows.push({
-                row: r + 1,
-                text: text
-            });
-        }
-
-        state.completed = 0;
-        state.currentRow = 0;
-
-        refreshTotal();
-
-        log(
-            `Sheet "${sheetName}": ` +
-            `${state.rows.length} input hợp lệ.`
-        );
-
-        setStatus('Sẵn sàng.');
-    }
-
-    async function loadFile(file) {
-        if (!file || state.running) return;
-
-        try {
-            const buffer = await file.arrayBuffer();
-
-            state.workbook = XLSX.read(buffer, {
-                type: 'array'
-            });
-
-            state.fileName = file.name;
-
-            $('sh-text-filename').textContent =
-                file.name;
-
-            const select = $('sh-text-sheet');
-
-            select.innerHTML = '';
-
-            for (
-                const name of state.workbook.SheetNames
-            ) {
-                const option =
-                    document.createElement('option');
-
-                option.value = name;
-                option.textContent = name;
-
-                select.appendChild(option);
-            }
-
-            readSheet();
-
-        } catch (error) {
-            state.rows = [];
-            state.workbook = null;
-
-            setStatus('Không đọc được Excel.');
-
-            log(error.message);
-        }
-    }
-
-    function getStartRow() {
-        return Math.max(
-            1,
-            Math.floor(
-                Number($('sh-text-row').value) || 1
-            )
+    function editorText(editor) {
+        return String(
+            editor?.value ??
+            editor?.innerText ??
+            editor?.textContent ??
+            ""
         );
     }
 
-    function getQueue() {
-        const startRow = getStartRow();
-
-        return state.rows.filter(
-            item => item.row >= startRow
-        );
-    }
-
-    function refreshTotal() {
-        state.total = getQueue().length;
-        updateProgress();
+    function normalizeText(text) {
+        return String(text)
+            .replace(/\r\n/g, "\n")
+            .replace(/\s+/g, " ")
+            .trim();
     }
 
     // ========================================
-    // SAFETY CONTROL
+    // CONTROL
     // ========================================
 
     function checkState() {
         if (state.stopped) {
-            throw new Error('USER_STOPPED');
+            throw new Error("USER_STOPPED");
         }
 
-        if (getThread() !== state.thread) {
+        if (location.pathname !== state.thread) {
             throw new Error(
-                'Thread đã thay đổi. Tool đã dừng.'
+                "Thread đã thay đổi. Tool đã dừng."
             );
         }
     }
 
-    async function waitIfPaused() {
+    async function checkPause() {
+        checkState();
+
         while (state.paused) {
             checkState();
-            await sleep(300);
+            await wait(300);
         }
 
         checkState();
     }
 
+    async function waitForEditor() {
+        const started = Date.now();
+
+        while (Date.now() - started < CONFIG.editorTimeout) {
+            checkState();
+
+            const editor = findEditor();
+
+            if (editor) return editor;
+
+            await wait(500);
+        }
+
+        throw new Error(
+            "Không tìm thấy ô nhập ChatGPT."
+        );
+    }
+
     async function waitUntilIdle() {
-        const start = Date.now();
+        const started = Date.now();
 
         while (isGenerating()) {
             checkState();
 
             if (
-                Date.now() - start >
+                Date.now() - started >
                 CONFIG.responseTimeout
             ) {
                 throw new Error(
-                    'ChatGPT chưa hoàn thành câu trả lời.'
+                    "GPT đang xử lý quá lâu."
                 );
             }
 
-            await sleep(CONFIG.pollInterval);
+            await wait(CONFIG.pollInterval);
         }
 
-        await waitIfPaused();
+        await checkPause();
     }
 
     // ========================================
     // INSERT TEXT
-    // NO EXTRA PROMPT
+    // Same mechanism as Auto Image
     // ========================================
 
-    async function insertText(text) {
-        checkState();
+    async function enterText(message) {
+        const editor = await waitForEditor();
 
-        const composer = getComposer();
+        await checkPause();
 
-        if (!composer) {
+        if (editorText(editor).trim()) {
             throw new Error(
-                'Không tìm thấy ô nhập ChatGPT.'
+                "Ô ChatGPT đang có nội dung. " +
+                "Hãy xóa hoặc gửi trước."
             );
         }
 
-        if (getComposerText()) {
-            throw new Error(
-                'Ô nhập đang có nội dung. ' +
-                'Hãy kiểm tra trước khi chạy tiếp.'
-            );
-        }
+        editor.focus();
 
-        composer.focus();
+        document.execCommand(
+            "insertText",
+            false,
+            message
+        );
+
+        await wait(500);
 
         if (
-            composer.tagName === 'TEXTAREA' ||
-            composer.tagName === 'INPUT'
+            normalizeText(editorText(editor)) !==
+            normalizeText(message)
         ) {
-            const prototype =
-                Object.getPrototypeOf(composer);
-
-            const setter =
-                Object.getOwnPropertyDescriptor(
-                    prototype,
-                    'value'
-                )?.set;
-
-            if (setter) {
-                setter.call(composer, text);
-            } else {
-                composer.value = text;
-            }
-
-            composer.dispatchEvent(
-                new Event('input', {
-                    bubbles: true
-                })
-            );
-
-        } else {
-            const clipboard = new DataTransfer();
-
-            clipboard.setData(
-                'text/plain',
-                text
-            );
-
-            composer.dispatchEvent(
-                new ClipboardEvent('paste', {
-                    clipboardData: clipboard,
-                    bubbles: true,
-                    cancelable: true
-                })
-            );
-
-            await sleep(500);
-
-            if (!getComposerText()) {
-                composer.focus();
-
-                document.execCommand(
-                    'insertText',
-                    false,
-                    text
-                );
-            }
-        }
-
-        await sleep(500);
-
-        const actual = getComposerText()
-            .replace(/\s+/g, ' ');
-
-        const expected = text.trim()
-            .replace(/\s+/g, ' ');
-
-        if (actual !== expected) {
             throw new Error(
-                'Nội dung trong ô nhập không khớp Excel. ' +
-                'Tool dừng để tránh gửi sai.'
+                "Nội dung nhập không khớp Excel."
             );
         }
     }
@@ -469,119 +228,133 @@
     // ========================================
 
     async function sendMessage() {
-        const start = Date.now();
+        const started = Date.now();
 
-        while (true) {
-            await waitIfPaused();
+        while (Date.now() - started < 15000) {
+            await checkPause();
 
-            const button = getSendButton();
+            const button = findSendButton();
 
             if (
                 button &&
                 !button.disabled &&
-                button.getAttribute(
-                    'aria-disabled'
-                ) !== 'true'
+                button.getAttribute("aria-disabled") !== "true"
             ) {
                 button.click();
                 return;
             }
 
-            if (Date.now() - start > 15000) {
-                throw new Error(
-                    'Không tìm thấy nút Send khả dụng.'
-                );
-            }
-
-            await sleep(300);
+            await wait(300);
         }
+
+        throw new Error(
+            "Không tìm thấy nút Gửi khả dụng."
+        );
     }
 
     // ========================================
-    // WAIT FOR NEW RESPONSE
+    // WAIT FOR GPT RESPONSE
     // ========================================
 
-    async function waitForResponse(snapshot) {
-        const startedAt = Date.now();
+    function takeSnapshot() {
+        const users = userMessages();
+        const assistants = assistantMessages();
 
+        return {
+            userCount: users.length,
+            assistantCount: assistants.length,
+            lastUser: messageKey(users.at(-1)),
+            lastAssistant: messageKey(assistants.at(-1))
+        };
+    }
+
+    async function waitForResponse(snapshot, input) {
+        const started = Date.now();
+
+        let confirmed = false;
         let responseStarted = false;
-        let userConfirmed = false;
         let stableSince = 0;
-        let lastText = '';
+        let lastText = "";
 
         while (true) {
             checkState();
 
-            const users = getUserMessages();
+            const users = userMessages();
+            const assistants = assistantMessages();
 
-            const assistants =
-                getAssistantMessages();
-
-            const last = getLastAssistant();
+            const lastUser = users.at(-1);
+            const lastAssistant = assistants.at(-1);
 
             const generating = isGenerating();
 
-            if (
+            const newUser = lastUser && (
                 users.length > snapshot.userCount ||
-                (
-                    users.length &&
-                    users[users.length - 1] !==
-                        snapshot.lastUser
-                )
-            ) {
-                userConfirmed = true;
-            }
-
-            const newAssistant = Boolean(
-                last &&
-                (
-                    assistants.length >
-                        snapshot.assistantCount ||
-                    last !== snapshot.lastAssistant
-                )
+                messageKey(lastUser) !== snapshot.lastUser
             );
 
             if (
-                userConfirmed &&
+                newUser &&
+                normalizeText(lastUser.innerText)
+                    .includes(normalizeText(input))
+            ) {
+                confirmed = true;
+            }
+
+            const newAssistant = lastAssistant && (
+                assistants.length > snapshot.assistantCount ||
+                messageKey(lastAssistant) !== snapshot.lastAssistant
+            );
+
+            if (
+                confirmed &&
                 (generating || newAssistant)
             ) {
                 responseStarted = true;
             }
 
-            const elapsed =
-                Date.now() - startedAt;
+            const elapsed = Date.now() - started;
 
             if (
                 !responseStarted &&
                 elapsed > CONFIG.startTimeout
             ) {
                 throw new Error(
-                    'Không xác nhận được GPT đã nhận input. ' +
-                    'Không tự gửi lại để tránh trùng.'
+                    "Không xác nhận được GPT đã nhận input. " +
+                    "Không tự gửi lại để tránh trùng."
                 );
             }
 
             if (elapsed > CONFIG.responseTimeout) {
                 throw new Error(
-                    'GPT phản hồi quá thời gian cho phép.'
+                    "GPT phản hồi quá thời gian cho phép."
                 );
             }
 
-            if (responseStarted) {
-                const text = last
-                    ? last.innerText.trim()
-                    : '';
+            if (
+                responseStarted &&
+                newAssistant &&
+                !generating
+            ) {
+                const text = String(
+                    lastAssistant.innerText || ""
+                ).trim();
 
-                if (
-                    !generating &&
-                    newAssistant &&
-                    text
-                ) {
-                    if (text !== lastText) {
-                        lastText = text;
-                        stableSince = Date.now();
-                    }
+                if (text && text !== lastText) {
+                    lastText = text;
+                    stableSince = Date.now();
+                }
 
+                const sendButton = findSendButton();
+
+                const idle = Boolean(
+                    findEditor() &&
+                    sendButton &&
+                    !findStopButton()
+                );
+
+                if (!idle || !text) {
+                    stableSince = 0;
+                } else {
                     if (!stableSince) {
                         stableSince = Date.now();
                     }
@@ -590,133 +363,551 @@
                         Date.now() - stableSince >=
                         CONFIG.stableTime
                     ) {
-                        return text;
+                        return;
                     }
-
-                } else {
-                    stableSince = 0;
-                    lastText = text;
                 }
+
+            } else {
+                stableSince = 0;
+                lastText = "";
             }
 
-            await sleep(CONFIG.pollInterval);
+            await wait(CONFIG.pollInterval);
         }
     }
 
     // ========================================
-    // MAIN AUTOMATION
+    // UI
     // ========================================
 
-    async function startAutomation() {
+    const style = document.createElement("style");
+
+    style.textContent = `
+        #sht-panel {
+            position: fixed;
+            left: 18px;
+            bottom: 18px;
+            z-index: 2147483647;
+            width: 340px;
+            max-height: 85vh;
+            overflow-y: auto;
+            background: #fff;
+            color: #162638;
+            padding: 16px;
+            border: 1px solid #bcd1ec;
+            border-radius: 14px;
+            box-shadow: 0 8px 35px #0003;
+            font: 13px/1.5 Arial,sans-serif;
+        }
+
+        #sht-panel * {
+            box-sizing: border-box;
+        }
+
+        #sht-panel h3 {
+            margin: 0 0 12px;
+            color: #007bff;
+            font-size: 17px;
+        }
+
+        #sht-panel label {
+            display: block;
+            font-weight: bold;
+            margin: 10px 0 5px;
+        }
+
+        #sht-panel input,
+        #sht-panel select {
+            width: 100%;
+            padding: 8px;
+            background: white;
+            color: #162638;
+            border: 1px solid #bdd0e4;
+            border-radius: 7px;
+        }
+
+        #sht-actions {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 7px;
+            margin-top: 12px;
+        }
+
+        #sht-panel button {
+            padding: 10px;
+            color: white;
+            border: 0;
+            border-radius: 7px;
+            cursor: pointer;
+            font-weight: bold;
+            background: #007bff;
+        }
+
+        #sht-panel button:disabled {
+            opacity: .4;
+            cursor: not-allowed;
+        }
+
+        #sht-pause {
+            background: #d97706 !important;
+        }
+
+        #sht-resume {
+            background: #14936c !important;
+        }
+
+        #sht-stop {
+            background: #dc2626 !important;
+        }
+
+        #sht-status {
+            background: #eff6ff;
+            padding: 10px;
+            margin-top: 12px;
+            border-radius: 8px;
+            color: #005ab8;
+            white-space: pre-wrap;
+        }
+
+        #sht-preview {
+            background: #f3f6fa;
+            padding: 10px;
+            border-radius: 8px;
+            max-height: 140px;
+            overflow: auto;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            margin-top: 10px;
+        }
+
+        #sht-log {
+            font-size: 11px;
+            color: #586779;
+            max-height: 130px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            margin-top: 10px;
+        }
+
+        #sht-track {
+            height: 7px;
+            background: #dce6f1;
+            border-radius: 10px;
+            overflow: hidden;
+            margin-top: 10px;
+        }
+
+        #sht-progress {
+            height: 100%;
+            width: 0%;
+            background: #007bff;
+        }
+
+        #sht-counter {
+            text-align: center;
+            margin-top: 5px;
+        }
+
+        #sht-close {
+            position: absolute;
+            top: 4px;
+            right: 6px;
+            background: transparent !important;
+            color: #667 !important;
+        }
+
+        #sht-launcher {
+            position: fixed;
+            left: 18px;
+            bottom: 18px;
+            z-index: 2147483647;
+            background: #007bff;
+            color: white;
+            border: 0;
+            border-radius: 10px;
+            padding: 12px 16px;
+            cursor: pointer;
+            display: none;
+        }
+
+        #sht-note {
+            color: #64748b;
+            font-size: 11px;
+            margin-top: 8px;
+        }
+    `;
+
+    document.head.appendChild(style);
+
+    const panel = document.createElement("div");
+
+    panel.id = "sht-panel";
+
+    panel.innerHTML = `
+        <button id="sht-close">×</button>
+
+        <h3>SoundHub Auto TEXT v1.1</h3>
+
+        <label>1. Chọn file Excel</label>
+        <input
+            id="sht-file"
+            type="file"
+            accept=".xlsx,.xls,.csv"
+        >
+
+        <label>2. Chọn Sheet</label>
+        <select id="sht-sheet">
+            <option value="">Chọn Excel trước</option>
+        </select>
+
+        <label>3. Start Row</label>
+        <input
+            id="sht-row"
+            type="number"
+            min="1"
+            step="1"
+            value="1"
+        >
+
+        <div id="sht-note">
+            Input Column: A (cố định)<br>
+            Không prompt. Không upload ảnh.<br>
+            Giữ nguyên giá và bảo hành.<br>
+            Bỏ qua ô trống.
+        </div>
+
+        <div id="sht-actions">
+            <button id="sht-start">START</button>
+            <button id="sht-pause">PAUSE</button>
+            <button id="sht-resume">RESUME</button>
+            <button id="sht-stop">STOP</button>
+        </div>
+
+        <div id="sht-status">
+            Chờ chọn Excel.
+        </div>
+
+        <div id="sht-track">
+            <div id="sht-progress"></div>
+        </div>
+
+        <div id="sht-counter">0/0 - 0%</div>
+
+        <div id="sht-preview">
+            Chưa có input.
+        </div>
+
+        <div id="sht-log"></div>
+    `;
+
+    document.body.appendChild(panel);
+
+    const launcher = document.createElement("button");
+
+    launcher.id = "sht-launcher";
+    launcher.textContent = "SoundHub TEXT";
+
+    document.body.appendChild(launcher);
+
+    $("#sht-close").onclick = () => {
+        panel.style.display = "none";
+        launcher.style.display = "block";
+    };
+
+    launcher.onclick = () => {
+        panel.style.display = "block";
+        launcher.style.display = "none";
+    };
+
+    const fileInput = $("#sht-file");
+    const sheetInput = $("#sht-sheet");
+    const rowInput = $("#sht-row");
+
+    const startBtn = $("#sht-start");
+    const pauseBtn = $("#sht-pause");
+    const resumeBtn = $("#sht-resume");
+    const stopBtn = $("#sht-stop");
+
+    const statusBox = $("#sht-status");
+    const previewBox = $("#sht-preview");
+    const logBox = $("#sht-log");
+
+    function status(message) {
+        statusBox.textContent = message;
+    }
+
+    function log(message) {
+        const time = new Date()
+            .toLocaleTimeString("vi-VN");
+
+        logBox.textContent =
+            `[${time}] ${message}\n` +
+            logBox.textContent;
+    }
+
+    function startRow() {
+        return Math.max(
+            1,
+            Math.floor(Number(rowInput.value) || 1)
+        );
+    }
+
+    function getQueue() {
+        return state.items.filter(
+            item => item.row >= startRow()
+        );
+    }
+
+    function renderButtons() {
+        startBtn.disabled =
+            state.running || !getQueue().length;
+
+        pauseBtn.disabled =
+            !state.running || state.paused;
+
+        resumeBtn.disabled =
+            !state.running || !state.paused;
+
+        stopBtn.disabled = !state.running;
+
+        fileInput.disabled = state.running;
+        sheetInput.disabled = state.running;
+        rowInput.disabled = state.running;
+    }
+
+    function renderProgress() {
+        const percent = state.total
+            ? Math.round(
+                state.completed / state.total * 100
+            )
+            : 0;
+
+        $("#sht-progress").style.width =
+            percent + "%";
+
+        $("#sht-counter").textContent =
+            `${state.completed}/${state.total} - ${percent}%`;
+    }
+
+    function renderPreview() {
+        const queue = getQueue();
+        const item = queue[0];
+
+        state.total = queue.length;
+        state.completed = 0;
+
+        previewBox.textContent = item
+            ? `Excel Row: ${item.row}\n\n${item.text}`
+            : "Không còn input.";
+
+        renderProgress();
+        renderButtons();
+    }
+
+    // ========================================
+    // EXCEL
+    // ONLY COLUMN A
+    // ========================================
+
+    function loadSheet() {
+        if (state.running || !state.book) return;
+
+        const name = sheetInput.value;
+
+        const sheet = state.book.Sheets[name];
+
+        state.items = [];
+
+        if (!sheet || !sheet["!ref"]) {
+            renderPreview();
+            status("Sheet không có dữ liệu.");
+            return;
+        }
+
+        const range = XLSX.utils.decode_range(
+            sheet["!ref"]
+        );
+
+        for (
+            let r = range.s.r;
+            r <= range.e.r;
+            r++
+        ) {
+            const address = XLSX.utils.encode_cell({
+                r,
+                c: 0
+            });
+
+            const cell = sheet[address];
+
+            if (!cell) continue;
+
+            const text = String(cell.v ?? "");
+
+            if (!text.trim()) continue;
+
+            state.items.push({
+                row: r + 1,
+                text
+            });
+        }
+
+        state.index = 0;
+
+        log(
+            `Sheet "${name}": ` +
+            `${state.items.length} input hợp lệ.`
+        );
+
+        status("Sẵn sàng.");
+
+        renderPreview();
+    }
+
+    fileInput.onchange = async () => {
+        if (state.running) return;
+
+        const file = fileInput.files[0];
+
+        if (!file) return;
+
+        state.items = [];
+        state.book = null;
+        renderPreview();
+
+        try {
+            status("Đang đọc Excel...");
+
+            const data = await file.arrayBuffer();
+
+            state.book = XLSX.read(data, {
+                type: "array"
+            });
+
+            sheetInput.replaceChildren();
+
+            for (const name of state.book.SheetNames) {
+                sheetInput.add(
+                    new Option(name, name)
+                );
+            }
+
+            loadSheet();
+
+        } catch (error) {
+            status("Không đọc được Excel.");
+            log(error.message);
+        }
+    };
+
+    sheetInput.onchange = loadSheet;
+
+    rowInput.oninput = () => {
+        if (!state.running) {
+            renderPreview();
+        }
+    };
+
+    // ========================================
+    // MAIN AUTO LOOP
+    // ========================================
+
+    async function run() {
         if (state.running) return;
 
         const queue = getQueue();
 
         if (!queue.length) {
-            setStatus('Không có input để chạy.');
+            status("Không có input.");
             return;
         }
 
-        if (!/^\/c\/[^/]+/.test(getThread())) {
-            setStatus(
-                'Hãy mở thread ChatGPT đã thiết lập sẵn.'
-            );
+        if (!/\/c\/[^/]+/.test(location.pathname)) {
+            status("Hãy mở thread ChatGPT có sẵn.");
             return;
         }
 
         state.running = true;
         state.paused = false;
         state.stopped = false;
+        state.thread = location.pathname;
+
         state.completed = 0;
         state.total = queue.length;
-        state.thread = getThread();
 
-        updateButtons();
-        updateProgress();
+        renderButtons();
+        renderProgress();
 
-        log(
-            `START - từ Excel Row ${getStartRow()}`
-        );
+        log(`START - từ Excel Row ${startRow()}`);
+
+        let currentRow = startRow();
 
         try {
             for (const item of queue) {
-                await waitIfPaused();
+                currentRow = item.row;
+
+                await checkPause();
                 await waitUntilIdle();
 
-                state.currentRow = item.row;
+                previewBox.textContent =
+                    `Excel Row: ${item.row}\n\n${item.text}`;
 
-                updateProgress();
-
-                setStatus(
-                    `Đang nhập Row ${item.row}...`
-                );
+                status(`Row ${item.row}: Đang nhập...`);
 
                 log(`Row ${item.row}: Đang nhập.`);
 
-                const users = getUserMessages();
+                const snapshot = takeSnapshot();
 
-                const snapshot = {
-                    userCount: users.length,
+                // SEND ORIGINAL INPUT ONLY
+                await enterText(item.text);
 
-                    lastUser: users.length
-                        ? users[users.length - 1]
-                        : null,
+                await wait(900);
 
-                    assistantCount:
-                        getAssistantMessages().length,
-
-                    lastAssistant:
-                        getLastAssistant()
-                };
-
-                await insertText(item.text);
-
-                await waitIfPaused();
+                await checkPause();
 
                 await sendMessage();
 
-                log(`Row ${item.row}: Đã nhấn Send.`);
+                log(`Row ${item.row}: Đã nhấn Gửi.`);
 
-                setStatus(
+                status(
                     `Row ${item.row}: Chờ GPT trả lời...`
                 );
 
-                await waitForResponse(snapshot);
+                await waitForResponse(
+                    snapshot,
+                    item.text
+                );
 
                 state.completed++;
 
-                $('sh-text-row').value =
-                    item.row + 1;
+                rowInput.value = item.row + 1;
 
-                updateProgress();
+                renderProgress();
 
-                log(
-                    `Row ${item.row}: Hoàn thành.`
-                );
+                log(`Row ${item.row}: Hoàn thành.`);
 
-                await sleep(CONFIG.nextDelay);
+                await wait(CONFIG.nextDelay);
 
-                await waitIfPaused();
+                await checkPause();
             }
 
-            setStatus('HOÀN THÀNH TẤT CẢ.');
+            status("HOÀN THÀNH TẤT CẢ.");
 
-            log('Đã chạy hết danh sách.');
+            log("Đã chạy hết danh sách.");
 
         } catch (error) {
-            if (error.message === 'USER_STOPPED') {
-                setStatus('Đã dừng.');
-
-                log('STOP theo yêu cầu.');
+            if (error.message === "USER_STOPPED") {
+                status("Đã dừng.");
+                log("STOP theo yêu cầu.");
 
             } else {
-                setStatus('Đã dừng do lỗi.');
+                status("Đã dừng do lỗi.");
 
                 log(`LỖI: ${error.message}`);
 
                 log(
-                    `Kiểm tra Row ${state.currentRow} ` +
-                    'trước khi chạy lại.'
+                    `Kiểm tra Row ${currentRow} ` +
+                    "trước khi chạy lại."
                 );
             }
 
@@ -724,432 +915,47 @@
             state.running = false;
             state.paused = false;
 
-            updateButtons();
+            renderButtons();
         }
     }
 
-    function pauseAutomation() {
+    startBtn.onclick = run;
+
+    pauseBtn.onclick = () => {
         if (!state.running) return;
 
         state.paused = true;
 
-        setStatus(
-            'PAUSE - Không gửi input tiếp theo.'
-        );
+        status("PAUSE - Không gửi input tiếp theo.");
 
-        log('Đã tạm dừng.');
+        log("Đã tạm dừng.");
 
-        updateButtons();
-    }
+        renderButtons();
+    };
 
-    function resumeAutomation() {
+    resumeBtn.onclick = () => {
         if (!state.running) return;
 
         state.paused = false;
 
-        setStatus('Đang tiếp tục...');
+        status("Đang tiếp tục...");
 
-        log('RESUME.');
+        log("RESUME.");
 
-        updateButtons();
-    }
+        renderButtons();
+    };
 
-    function stopAutomation() {
+    stopBtn.onclick = () => {
         state.stopped = true;
         state.paused = false;
 
-        setStatus('Đang dừng...');
-    }
+        status("Đang dừng...");
+    };
 
-    // ========================================
-    // UI STYLES
-    // ========================================
+    renderButtons();
 
-    function injectStyles() {
-        const style = document.createElement('style');
-
-        style.textContent = `
-            #${PANEL_ID} {
-                position: fixed;
-                top: 100px;
-                right: 20px;
-                width: 330px;
-                max-height: 85vh;
-                overflow-y: auto;
-                background: #111827;
-                color: #fff;
-                border: 1px solid #334155;
-                border-radius: 12px;
-                box-shadow: 0 12px 40px #0005;
-                z-index: 2147483647;
-                font-family: Arial, sans-serif;
-                font-size: 13px;
-            }
-
-            #${PANEL_ID} * {
-                box-sizing: border-box;
-            }
-
-            #sh-text-header {
-                background: #007bff;
-                padding: 14px;
-                border-radius: 11px 11px 0 0;
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                cursor: move;
-                font-weight: bold;
-            }
-
-            #sh-text-body {
-                padding: 14px;
-            }
-
-            #${PANEL_ID} label {
-                display: block;
-                color: #cbd5e1;
-                margin: 10px 0 5px;
-            }
-
-            #${PANEL_ID} input,
-            #${PANEL_ID} select {
-                width: 100%;
-                background: #1e293b;
-                color: #fff;
-                border: 1px solid #475569;
-                border-radius: 6px;
-                padding: 9px;
-            }
-
-            #${PANEL_ID} button {
-                cursor: pointer;
-                color: white;
-                border: none;
-                border-radius: 6px;
-                padding: 10px;
-                font-weight: bold;
-            }
-
-            #${PANEL_ID} button:disabled {
-                opacity: .35;
-                cursor: not-allowed;
-            }
-
-            #sh-text-actions {
-                display: grid;
-                grid-template-columns: 1fr 1fr;
-                gap: 7px;
-                margin: 14px 0;
-            }
-
-            #sh-text-start {
-                background: #007bff;
-            }
-
-            #sh-text-pause {
-                background: #b7791f;
-            }
-
-            #sh-text-resume {
-                background: #16a34a;
-            }
-
-            #sh-text-stop {
-                background: #dc2626;
-            }
-
-            #sh-text-minimize {
-                background: transparent;
-                padding: 2px 8px !important;
-            }
-
-            #sh-text-filename {
-                color: #94a3b8;
-                margin-top: 6px;
-                font-size: 11px;
-                overflow-wrap: anywhere;
-            }
-
-            #sh-text-status {
-                background: #1e293b;
-                border-radius: 6px;
-                padding: 10px;
-                color: #38bdf8;
-                line-height: 1.5;
-                margin-bottom: 10px;
-            }
-
-            #sh-text-progress-track {
-                background: #334155;
-                height: 7px;
-                border-radius: 20px;
-                overflow: hidden;
-                margin: 8px 0;
-            }
-
-            #sh-text-progress {
-                background: #00bfff;
-                height: 100%;
-                width: 0%;
-                transition: width .3s;
-            }
-
-            #sh-text-counter {
-                text-align: center;
-                color: #cbd5e1;
-            }
-
-            #sh-text-current {
-                margin: 8px 0;
-                color: #94a3b8;
-            }
-
-            #sh-text-log {
-                height: 140px;
-                overflow-y: auto;
-                background: #020617;
-                padding: 8px;
-                border-radius: 6px;
-                font-size: 11px;
-                line-height: 1.7;
-                color: #94a3b8;
-                overflow-wrap: anywhere;
-            }
-
-            .sh-text-note {
-                font-size: 11px;
-                color: #94a3b8;
-                line-height: 1.6;
-                margin-top: 8px;
-            }
-        `;
-
-        document.head.appendChild(style);
-    }
-
-    // ========================================
-    // DRAGGABLE PANEL
-    // ========================================
-
-    function enableDrag(panel) {
-        const header = $('sh-text-header');
-
-        let dragging = false;
-        let offsetX = 0;
-        let offsetY = 0;
-
-        header.addEventListener('mousedown', e => {
-            if (e.target.closest('button')) return;
-
-            dragging = true;
-
-            const rect =
-                panel.getBoundingClientRect();
-
-            offsetX = e.clientX - rect.left;
-            offsetY = e.clientY - rect.top;
-
-            e.preventDefault();
-        });
-
-        document.addEventListener('mousemove', e => {
-            if (!dragging) return;
-
-            panel.style.left = Math.max(
-                0,
-                Math.min(
-                    window.innerWidth - panel.offsetWidth,
-                    e.clientX - offsetX
-                )
-            ) + 'px';
-
-            panel.style.top = Math.max(
-                0,
-                Math.min(
-                    window.innerHeight - 45,
-                    e.clientY - offsetY
-                )
-            ) + 'px';
-
-            panel.style.right = 'auto';
-        });
-
-        document.addEventListener('mouseup', () => {
-            dragging = false;
-        });
-    }
-
-    // ========================================
-    // CREATE PANEL
-    // ========================================
-
-    function createPanel() {
-        if ($(PANEL_ID)) return;
-
-        const panel = document.createElement('div');
-
-        panel.id = PANEL_ID;
-
-        panel.innerHTML = `
-            <div id="sh-text-header">
-                <span>SoundHub Auto TEXT-GPT v1.0</span>
-                <button id="sh-text-minimize">−</button>
-            </div>
-
-            <div id="sh-text-body">
-
-                <label>File Excel</label>
-
-                <input
-                    type="file"
-                    id="sh-text-file"
-                    accept=".xlsx,.xls,.csv"
-                >
-
-                <div id="sh-text-filename">
-                    Chưa chọn file
-                </div>
-
-                <label>Chọn Sheet</label>
-
-                <select id="sh-text-sheet">
-                    <option>--</option>
-                </select>
-
-                <label>Start Row</label>
-
-                <input
-                    id="sh-text-row"
-                    type="number"
-                    min="1"
-                    step="1"
-                    value="1"
-                >
-
-                <div class="sh-text-note">
-                    Input Column: A (cố định)<br>
-                    Không prompt. Không upload ảnh.<br>
-                    Bỏ qua tất cả các ô trống.
-                </div>
-
-                <div id="sh-text-actions">
-                    <button id="sh-text-start">
-                        START
-                    </button>
-
-                    <button id="sh-text-pause">
-                        PAUSE
-                    </button>
-
-                    <button id="sh-text-resume">
-                        RESUME
-                    </button>
-
-                    <button id="sh-text-stop">
-                        STOP
-                    </button>
-                </div>
-
-                <div id="sh-text-status">
-                    Chờ chọn file Excel.
-                </div>
-
-                <div id="sh-text-progress-track">
-                    <div id="sh-text-progress"></div>
-                </div>
-
-                <div id="sh-text-counter">
-                    0/0 - 0%
-                </div>
-
-                <div id="sh-text-current">
-                    Excel Row: --
-                </div>
-
-                <div id="sh-text-log"></div>
-
-            </div>
-        `;
-
-        document.body.appendChild(panel);
-
-        $('sh-text-file').addEventListener(
-            'change',
-            e => loadFile(e.target.files[0])
-        );
-
-        $('sh-text-sheet').addEventListener(
-            'change',
-            readSheet
-        );
-
-        $('sh-text-row').addEventListener(
-            'input',
-            refreshTotal
-        );
-
-        $('sh-text-start').addEventListener(
-            'click',
-            startAutomation
-        );
-
-        $('sh-text-pause').addEventListener(
-            'click',
-            pauseAutomation
-        );
-
-        $('sh-text-resume').addEventListener(
-            'click',
-            resumeAutomation
-        );
-
-        $('sh-text-stop').addEventListener(
-            'click',
-            stopAutomation
-        );
-
-        $('sh-text-minimize').addEventListener(
-            'click',
-            () => {
-                const body = $('sh-text-body');
-
-                const hidden =
-                    body.style.display === 'none';
-
-                body.style.display =
-                    hidden ? 'block' : 'none';
-
-                $('sh-text-minimize').textContent =
-                    hidden ? '−' : '+';
-            }
-        );
-
-        enableDrag(panel);
-
-        updateButtons();
-        updateProgress();
-    }
-
-    // ========================================
-    // INIT
-    // ========================================
-
-    function init() {
-        if (!document.body) {
-            setTimeout(init, 500);
-            return;
-        }
-
-        if ($(PANEL_ID)) return;
-
-        injectStyles();
-        createPanel();
-
-        console.log(
-            '[SoundHub] Auto TEXT-GPT v1.0 loaded.'
-        );
-    }
-
-    init();
+    console.log(
+        "[SoundHub] Auto TEXT-GPT v1.1.0 loaded."
+    );
 
 })();
