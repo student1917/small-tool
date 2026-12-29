@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         SoundHub Auto TEXT-GPT
 // @namespace    https://soundhub.vn/
-// @version      1.1.0
+// @version      1.1.1
 // @description  Auto send Excel column A to ChatGPT
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
