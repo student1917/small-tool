@@ -46,11 +46,31 @@
     // ========================================
 
     function getComposer() {
-        return document.querySelector(
-            '#prompt-textarea'
-        ) || document.querySelector(
-            'div[contenteditable="true"][data-placeholder]'
-        );
+        const selectors = [
+            '#prompt-textarea',
+            '[data-testid="prompt-textarea"]',
+            'div.ProseMirror[contenteditable="true"]',
+            'div.tiptap[contenteditable="true"]',
+            'div[contenteditable="true"][role="textbox"]',
+            'form div[contenteditable="true"]',
+            'main div[contenteditable="true"]',
+            'textarea[name="prompt"]',
+            'textarea[placeholder]'
+        ];
+    
+        for (const selector of selectors) {
+            const elements = document.querySelectorAll(selector);
+    
+            for (const el of elements) {
+                if (el.closest('#sh-auto-text-gpt')) continue;
+                if (el.getClientRects().length === 0) continue;
+                if (el.disabled || el.readOnly) continue;
+    
+                return el;
+            }
+        }
+    
+        return null;
     }
 
     function getSendButton() {
