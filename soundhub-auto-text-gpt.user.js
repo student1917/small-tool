@@ -59,13 +59,31 @@
     }
 
     function findSendButton() {
-        return (
-            $("[data-testid='send-button']") ||
-            $("button[aria-label='Send prompt']") ||
-            $("button[aria-label='Gửi tin nhắn']") ||
-            $("button[aria-label='Gửi lời nhắc']")
-        );
+    const selectors = [
+        '#composer-submit-button',
+        '[data-testid="send-button"]',
+        'button[aria-label="Send prompt"]',
+        'button[aria-label="Send message"]',
+        'button[aria-label="Gửi tin nhắn"]',
+        'button[aria-label="Gửi lời nhắc"]',
+        'button[aria-label="Gửi"]'
+    ];
+
+    for (const selector of selectors) {
+        const buttons = document.querySelectorAll(selector);
+
+        for (const button of buttons) {
+            if (!button.getClientRects().length) continue;
+            if (button.disabled) continue;
+            if (button.getAttribute("aria-disabled") === "true") continue;
+            if (button.closest("#sht-panel")) continue;
+
+            return button;
+        }
     }
+
+    return null;
+}
 
     function findStopButton() {
         return (
