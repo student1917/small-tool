@@ -246,29 +246,35 @@
     // ========================================
 
     async function sendMessage() {
-        const started = Date.now();
+    await checkPause();
 
-        while (Date.now() - started < 15000) {
-            await checkPause();
+    const editor = await waitForEditor();
 
-            const button = findSendButton();
-
-            if (
-                button &&
-                !button.disabled &&
-                button.getAttribute("aria-disabled") !== "true"
-            ) {
-                button.click();
-                return;
-            }
-
-            await wait(300);
-        }
-
-        throw new Error(
-            "Không tìm thấy nút Gửi khả dụng."
-        );
+    if (!editorText(editor).trim()) {
+        throw new Error("Ô nhập không có nội dung.");
     }
+
+    const button = findSendButton();
+
+    if (button && !button.disabled &&
+        button.getAttribute("aria-disabled") !== "true") {
+        button.click();
+        return;
+    }
+
+    log("Không tìm thấy nút gửi. Thử gửi bằng Enter.");
+
+    editor.focus();
+
+    editor.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 13,
+        which: 13,
+        bubbles: true,
+        cancelable: true
+    }));
+}
 
     // ========================================
     // WAIT FOR GPT RESPONSE
