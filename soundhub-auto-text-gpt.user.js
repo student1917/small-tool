@@ -316,11 +316,7 @@
                 messageKey(lastUser) !== snapshot.lastUser
             );
 
-            if (
-                newUser &&
-                normalizeText(lastUser.innerText)
-                    .includes(normalizeText(input))
-            ) {
+            if (newUser) {
                 confirmed = true;
             }
 
