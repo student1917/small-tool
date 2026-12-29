@@ -368,12 +368,10 @@
                     stableSince = Date.now();
                 }
 
-                const sendButton = findSendButton();
-
                 const idle = Boolean(
                     findEditor() &&
-                    sendButton &&
-                    !findStopButton()
+                    !findStopButton() &&
+                    !isGenerating()
                 );
 
                 if (!idle || !text) {
