@@ -292,107 +292,74 @@
         };
     }
 
-    async function waitForResponse(snapshot, input) {
-        const started = Date.now();
+   async function waitForResponse(snapshot, input) {
+    const started = Date.now();
 
-        let confirmed = false;
-        let responseStarted = false;
-        let stableSince = 0;
-        let lastText = "";
+    let responseStarted = false;
+    let lastText = "";
+    let stableSince = 0;
 
-        while (true) {
-            checkState();
+    while (true) {
+        checkState();
 
-            const users = userMessages();
-            const assistants = assistantMessages();
+        const assistants = assistantMessages();
+        const lastAssistant = assistants.at(-1);
 
-            const lastUser = users.at(-1);
-            const lastAssistant = assistants.at(-1);
+        const generating = isGenerating();
 
-            const generating = isGenerating();
+        const newAssistant = lastAssistant && (
+            assistants.length > snapshot.assistantCount ||
+            messageKey(lastAssistant) !== snapshot.lastAssistant
+        );
 
-            const newUser = lastUser && (
-                users.length > snapshot.userCount ||
-                messageKey(lastUser) !== snapshot.lastUser
-            );
-
-            if (newUser) {
-                confirmed = true;
-            }
-
-            const newAssistant = lastAssistant && (
-                assistants.length > snapshot.assistantCount ||
-                messageKey(lastAssistant) !== snapshot.lastAssistant
-            );
-
-            if (
-                confirmed &&
-                (generating || newAssistant)
-            ) {
-                responseStarted = true;
-            }
-
-            const elapsed = Date.now() - started;
-
-            if (
-                !responseStarted &&
-                elapsed > CONFIG.startTimeout
-            ) {
-                throw new Error(
-                    "Không xác nhận được GPT đã nhận input. " +
-                    "Không tự gửi lại để tránh trùng."
-                );
-            }
-
-            if (elapsed > CONFIG.responseTimeout) {
-                throw new Error(
-                    "GPT phản hồi quá thời gian cho phép."
-                );
-            }
-
-            if (
-                responseStarted &&
-                newAssistant &&
-                !generating
-            ) {
-                const text = String(
-                    lastAssistant.innerText || ""
-                ).trim();
-
-                if (text && text !== lastText) {
-                    lastText = text;
-                    stableSince = Date.now();
-                }
-
-                const idle = Boolean(
-                    findEditor() &&
-                    !findStopButton() &&
-                    !isGenerating()
-                );
-
-                if (!idle || !text) {
-                    stableSince = 0;
-                } else {
-                    if (!stableSince) {
-                        stableSince = Date.now();
-                    }
-
-                    if (
-                        Date.now() - stableSince >=
-                        CONFIG.stableTime
-                    ) {
-                        return;
-                    }
-                }
-
-            } else {
-                stableSince = 0;
-                lastText = "";
-            }
-
-            await wait(CONFIG.pollInterval);
+        if (newAssistant && !responseStarted) {
+            responseStarted = true;
+            log("GPT đã bắt đầu phản hồi.");
         }
+
+        if (responseStarted && newAssistant) {
+            const text = String(
+                lastAssistant.innerText || ""
+            ).trim();
+
+            if (generating || !text) {
+                stableSince = 0;
+            } else if (text !== lastText || !stableSince) {
+                stableSince = Date.now();
+            }
+
+            lastText = text;
+
+            if (
+                !generating &&
+                text &&
+                stableSince &&
+                Date.now() - stableSince >= 8000
+            ) {
+                log("GPT đã hoàn thành phản hồi.");
+                log("Chuẩn bị chuyển dòng tiếp theo.");
+                return;
+            }
+        }
+
+        if (
+            !responseStarted &&
+            Date.now() - started > CONFIG.startTimeout
+        ) {
+            throw new Error(
+                "Không phát hiện phản hồi mới của GPT."
+            );
+        }
+
+        if (
+            Date.now() - started > CONFIG.responseTimeout
+        ) {
+            throw new Error("GPT phản hồi quá lâu.");
+        }
+
+        await wait(500);
     }
+}
 
     // ========================================
     // UI
